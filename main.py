@@ -108,7 +108,6 @@ def shorten_url(long_url):
 
     encoded_url = urllib.parse.quote(long_url)
 
-    # ১. প্রথম এপিআই: da.gd
     try:
         req_url = f"https://da.gd/s?url={encoded_url}"
         req = urllib.request.Request(req_url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -118,7 +117,6 @@ def shorten_url(long_url):
     except Exception as e:
         logger.error(f"da.gd shortener failed: {e}")
         
-    # ২. দ্বিতীয় এপিআই: is.gd
     try:
         req_url = f"https://is.gd/create.php?format=simple&url={encoded_url}"
         req = urllib.request.Request(req_url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -128,7 +126,6 @@ def shorten_url(long_url):
     except Exception as e:
         logger.error(f"is.gd shortener failed: {e}")
 
-    # ৩. তৃতীয় এপিআই: tinyurl.com
     try:
         req_url = f"https://tinyurl.com/api-create.php?url={encoded_url}"
         req = urllib.request.Request(req_url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -138,7 +135,6 @@ def shorten_url(long_url):
     except Exception as e:
         logger.error(f"tinyurl.com shortener failed: {e}")
 
-    # ৪. চতুর্থ এপিআই: v.gd
     try:
         req_url = f"https://v.gd/create.php?format=simple&url={encoded_url}"
         req = urllib.request.Request(req_url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -148,7 +144,6 @@ def shorten_url(long_url):
     except Exception as e:
         logger.error(f"v.gd shortener failed: {e}")
 
-    # ৫. পঞ্চম এপিআই: clck.ru
     try:
         req_url = f"https://clck.ru/--?url={encoded_url}"
         req = urllib.request.Request(req_url, headers={'User-Agent': 'Mozilla/5.0'})
@@ -164,14 +159,12 @@ def shorten_url(long_url):
 def extract_urls(text, post):
     urls = []
     
-    # টেক্সট থেকে সাধারণ বা প্রোটোকল ছাড়া লিঙ্ক খোঁজা
     raw_matches = re.findall(r'(https?://[^\s<>"]+|[a-zA-Z0-9.-]+\.[a-zA-Z]{2,6}(?:/[^\s<>"]*)?)', text)
     for match in raw_matches:
         cleaned = match.strip('.,;:!?()"\' ')
         if cleaned:
             urls.append(cleaned)
             
-    # টেলিগ্রাম মেসেজ এন্ট্রিটি (হাইপারলিঙ্ক) থেকে লিঙ্ক খোঁজা
     entities = post.entities or post.caption_entities
     if entities:
         for ent in entities:
@@ -184,7 +177,6 @@ def extract_urls(text, post):
                 if url_text:
                     urls.append(url_text)
                     
-    # ডুপ্লিকেট লিঙ্ক বাদ দিয়ে ইউনিক লিঙ্ক লিস্ট তৈরি করা
     unique_urls = []
     for url in urls:
         if url not in unique_urls:
@@ -197,7 +189,6 @@ def init_db():
     if conn:
         try:
             with conn.cursor() as cur:
-                # ইউজার টেবিল
                 cur.execute("""CREATE TABLE IF NOT EXISTS users (
                     user_id BIGINT PRIMARY KEY, username TEXT, full_name TEXT, 
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
@@ -744,7 +735,7 @@ async def get_custom_code(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.message.reply_text("❌ বাতিল।"); return ConversationHandler.END
 
-# --- Flask Server ---
+# --- Flask Server (Render Optimized) ---
 app = Flask('')
 @app.route('/')
 def home(): return "Bot is Online"
@@ -764,7 +755,10 @@ def webapp_open(user_id):
         finally: conn.close()
     return {"status": "success"}
 
-def run_flask(): app.run(host='0.0.0.0', port=8080)
+def run_flask(): 
+    # Render নিজে থেকে PORT দিলে সেটা ব্যবহার করবে, না দিলে ডিফল্ট 8080 ব্যবহার করবে
+    port = int(os.environ.get("PORT", 8080))
+    app.run(host='0.0.0.0', port=port)
 
 def main():
     threading.Thread(target=run_flask).start()
