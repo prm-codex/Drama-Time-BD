@@ -49,14 +49,14 @@ def get_db_connection():
         logger.error(f"DB Error: {e}")
         return None
 
-# কথোপকথনের ধাপ (States) - নতুন ম্যান্ডেটরি অপশন সহ
+# কথোপকথনের ধাপ (States)
 (
     GET_MEDIA, GET_TITLE, GET_CUSTOM_CODE, GET_BROADCAST_MSG,
     ADD_BTN_NAME, ADD_BTN_URL, ADD_BTN_TYPE, ADD_BTN_MAND_CHOICE, ADD_BTN_CHAT_ID, ADD_BTN_CONF,
     DEL_BTN_CONF,
     EDIT_BTN_CHOOSE, EDIT_BTN_NAME, EDIT_BTN_URL, EDIT_BTN_TYPE, EDIT_BTN_MAND_CHOICE, EDIT_BTN_CHAT_ID, EDIT_BTN_CONF,
-    SET_START_VIDEO
-) = range(19)
+    SET_START_VIDEO, GET_URL_TO_SHORTEN
+) = range(20)
 
 def save_to_db(user_id, long_url, short_url):
     conn = get_db_connection()
@@ -161,10 +161,12 @@ async def post_init(application: Application):
     # সবার জন্য ডিফল্ট কমান্ড
     await application.bot.set_my_commands([BotCommand("start", "বট শুরু করুন")], scope=BotCommandScopeDefault())
     
-    # অ্যাডমিনের জন্য স্পেশাল কমান্ড
     if ADMIN_USER_ID:
         admin_commands = [
             BotCommand("start", "বট শুরু করুন"),
+            BotCommand("shorturl", "লিঙ্ক শর্ট করুন"),
+            BotCommand("alllink", "সব মুভি/কন্টেন্ট লিঙ্ক"),
+            BotCommand("allshortlink", "সব শর্ট লিঙ্ক"),
             BotCommand("broadcast", "ব্রডকাস্ট"),
             BotCommand("statics", "পরিসংখ্যান"),
             BotCommand("addstartbtn", "বাটন যোগ"),
@@ -176,14 +178,13 @@ async def post_init(application: Application):
             BotCommand("channelbtnoff", "চ্যানেল বাটন অফ"),
             BotCommand("autotemplateon", "অটো টেমপ্লেট অন"),
             BotCommand("autotemplateoff", "অটো টেমপ্লেট অফ"),
-            BotCommand("alllink", "সব লিঙ্ক"),
             BotCommand("cancel", "বাতিল")
         ]
         try: 
             await application.bot.set_my_commands(admin_commands, scope=BotCommandScopeChat(chat_id=ADMIN_USER_ID))
         except: pass
 
-# --- স্টার্ট কমান্ড (মুভি সেন্টার টেমপ্লেট ও ফোর্স সাবস্ক্রাইব) ---
+# --- স্টার্ট কমান্ড ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     conn = get_db_connection()
@@ -198,8 +199,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     btns_json = get_setting("start_btns", "[]")
     btns_list = json.loads(btns_json)
     
-    # মুভি সেন্টার ওয়েলকাম মেসেজ
-    welcome_text = (
+    default_welcome = (
         "🎬 **Welcome to Movie Center BD** 🎬\n\n"
         "━━━━━━━━━━━━━━━━━━━━━\n"
         "🍿 এখানে আপনি আপনার পছন্দের মুভি এবং ওয়েব সিরিজগুলো খুব সহজেই পেয়ে যাবেন।\n\n"
@@ -207,6 +207,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "আমাদের দেওয়া মুভি লিঙ্কে ক্লিক করে `Start` করলেই মুভি সরাসরি আপনার ইনবক্সে চলে আসবে!\n\n"
         "👇 আমাদের অন্যান্য চ্যানেলগুলো ভিজিট করতে পারেন:"
     )
+    welcome_text = get_setting("welcome_text", default_welcome)
 
     if context.args:
         file_code = context.args[0]
@@ -221,7 +222,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                         must_join_channels.append(b)
                 except Exception as e:
                     logger.error(f"Force sub check error: {e}")
-                    # যদি বট অ্যাডমিন না থাকে, তবে সিকিউরিটির জন্য ব্লক করবে
                     must_join_channels.append(b)
 
         if must_join_channels:
@@ -237,7 +237,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 parse_mode='Markdown'
             )
             return
-        # --- ফোর্স সাবস্ক্রাইব চেক শেষ ---
 
         conn = get_db_connection()
         if not conn: return
@@ -261,7 +260,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 return
         finally: conn.close()
 
-    # সাধারণ স্টার্ট মেনু বাটন তৈরি
     all_btns = []
     for b in btns_list:
         if b.get('type') == 'webapp':
@@ -276,7 +274,52 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         except: await update.message.reply_text(welcome_text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
     else: await update.message.reply_text(welcome_text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
 
-# --- বাটন ম্যানেজমেন্ট (Mandatory Option সহ) ---
+
+# --- ম্যানুয়াল ইউআরএল শর্টনার কনভার্সেশন (/shorturl) ---
+async def shorturl_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.message.reply_text(
+        "🔗 **ইউআরএল শর্টনার**\n\n"
+        "দয়া করে যে লিঙ্কটি শর্ট করতে চান সেটি সেন্ড করুন।\n"
+        "*(প্রক্রিয়াটি বাতিল করতে /cancel লিখুন)*", 
+        parse_mode='Markdown'
+    )
+    return GET_URL_TO_SHORTEN
+
+async def process_short_url(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = update.message.text
+    urls = extract_urls(text, update.message)
+    if not urls:
+        await update.message.reply_text("❌ কোনো সঠিক লিঙ্ক পাওয়া যায়নি। দয়া করে সঠিক লিঙ্ক দিন অথবা বাতিল করতে /cancel লিখুন।")
+        return GET_URL_TO_SHORTEN
+
+    msg = await update.message.reply_text("⏳ **Generating Direct Link...**", parse_mode='Markdown')
+    
+    results = []
+    for url in urls:
+        url_formatted = ensure_http(url)
+        short = await asyncio.to_thread(shorten_url, url_formatted)
+        if short:
+            await asyncio.to_thread(save_to_db, update.effective_user.id, url_formatted, short)
+            res_template = (
+                "✨ **Link Shortened Successfully!**\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"🔗 **Original:** {url_formatted}\n"
+                f"✂️ **Short Link:** `{short}`\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                "_💡 Tap the link above to copy_"
+            )
+            results.append(res_template)
+
+    if results:
+        final_msg = "\n\n".join(results)
+        await msg.edit_text(final_msg, parse_mode='Markdown', disable_web_page_preview=True)
+    else:
+        await msg.edit_text("❌ **Error:** Failed to shorten the link. Try again!", parse_mode='Markdown')
+    
+    return ConversationHandler.END
+
+
+# --- বাটন ম্যানেজমেন্ট ---
 async def add_btn_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID: return ConversationHandler.END
     await update.message.reply_text("✍️ বাটনের নাম দিন:")
@@ -313,7 +356,6 @@ async def add_btn_mand_choice(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def add_btn_chat_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data['tmp_btn_chat_id'] = update.message.text.strip()
-    # Dummy Query class to reuse preview function
     class DummyQuery:
         def __init__(self, msg): self.message = msg
         async def edit_message_text(self, text, reply_markup=None): await self.message.reply_text(text, reply_markup=reply_markup)
@@ -344,7 +386,6 @@ async def add_btn_final(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     else: await query.edit_message_text("❌ বাতিল করা হয়েছে।")
     return ConversationHandler.END
 
-# ডিলিট বাটন
 async def del_start_btn_init(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID: return ConversationHandler.END
     btns = json.loads(get_setting("start_btns", "[]"))
@@ -370,7 +411,6 @@ async def del_btn_final(update: Update, context: ContextTypes.DEFAULT_TYPE) -> i
     else: await query.edit_message_text("❌ বাতিল।")
     return ConversationHandler.END
 
-# এডিট বাটন
 async def edit_start_btn_init(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID: return ConversationHandler.END
     btns = json.loads(get_setting("start_btns", "[]"))
@@ -420,13 +460,11 @@ async def edit_btn_chat_id(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         def __init__(self, msg): self.message = msg
         async def edit_message_text(self, text, reply_markup=None): await self.message.reply_text(text, reply_markup=reply_markup)
     return await show_edit_preview(DummyQuery(update.message), context)
-
 async def show_edit_preview(query, context):
     mand_text = "হ্যাঁ" if context.user_data['edit_mandatory'] else "না"
     preview = f"সেভ করবেন?\nনাম: {context.user_data['edit_name']}\nলিঙ্ক: {context.user_data['edit_url']}\nবাধ্যতামূলক: {mand_text}"
     await query.edit_message_text(preview, reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Save", callback_data="conf_edit"), InlineKeyboardButton("Cancel", callback_data="cancel")]]))
     return EDIT_BTN_CONF
-
 async def edit_btn_final(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query; await query.answer()
     if query.data == "conf_edit":
@@ -443,41 +481,7 @@ async def edit_btn_final(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     else: await query.edit_message_text("❌ বাতিল।")
     return ConversationHandler.END
 
-
-# --- ইনবক্সে লিঙ্ক শর্টনিং হ্যান্ডলার ---
-async def inbox_link_shortener(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not update.message or not update.message.text: return
-    text = update.message.text
-    if text.startswith('/'): return
-    
-    urls = extract_urls(text, update.message)
-    if not urls: return
-
-    msg = await update.message.reply_text("⏳ **Generating Direct Link...**", parse_mode='Markdown')
-    
-    results = []
-    for url in urls:
-        url_formatted = ensure_http(url)
-        short = await asyncio.to_thread(shorten_url, url_formatted)
-        if short:
-            await asyncio.to_thread(save_to_db, update.effective_user.id, url_formatted, short)
-            res_template = (
-                "✨ **Link Shortened Successfully!**\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                f"🔗 **Original:** {url_formatted}\n"
-                f"✂️ **Short Link:** `{short}`\n"
-                "━━━━━━━━━━━━━━━━━━━━\n"
-                "_💡 Tap the link above to copy_"
-            )
-            results.append(res_template)
-
-    if results:
-        final_msg = "\n\n".join(results)
-        await msg.edit_text(final_msg, parse_mode='Markdown', disable_web_page_preview=True)
-    else:
-        await msg.edit_text("❌ **Error:** Failed to shorten the link. Try again!", parse_mode='Markdown')
-
-# --- স্ট্যাটিক্স কমান্ড ---
+# --- স্ট্যাটিক্স ও ব্রডকাস্ট ---
 async def statics_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != ADMIN_USER_ID: return
     conn = get_db_connection()
@@ -499,7 +503,6 @@ async def statics_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await update.message.reply_text(stats, parse_mode='Markdown')
     finally: conn.close()
 
-# --- ব্রডকাস্ট লজিক ---
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID: return ConversationHandler.END
     await update.message.reply_text("📢 **ব্রডকাস্ট শুরু করুন**\n\nযে কন্টেন্টটি সবার ইনবক্সে পাঠাতে চান সেটি দিন। বাতিল করতে /cancel লিখুন।")
@@ -531,7 +534,7 @@ async def send_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     finally: conn.close()
     return ConversationHandler.END
 
-# --- অল লিঙ্ক কমান্ড ---
+# --- অল কনটেন্ট লিঙ্ক কমান্ড (Title Copy System) ---
 async def all_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != ADMIN_USER_ID: return
     conn = get_db_connection()
@@ -540,44 +543,75 @@ async def all_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         with conn.cursor() as cur:
             cur.execute("SELECT custom_code, title FROM files")
             res = cur.fetchall()
-        if res:
-            keyboard = [[InlineKeyboardButton(text=f"{t or 'No Title'} ({c})", callback_data=c)] for c, t in res]
-            await update.message.reply_text('📂 **সব লিঙ্ক:**', reply_markup=InlineKeyboardMarkup(keyboard))
-        else:
-            await update.message.reply_text("কোনো লিঙ্ক পাওয়া যায়নি।")
+        if not res:
+            await update.message.reply_text("❌ কোনো কন্টেন্ট লিঙ্ক পাওয়া যায়নি।")
+            return
+            
+        bot_info = await context.bot.get_me()
+        msg = "📂 **সব কন্টেন্ট লিঙ্কের তালিকা:**\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        for code, title in res:
+            link = f"https://t.me/{bot_info.username}?start={code}"
+            chunk = f"🎬 **{title or 'No Title'}**\n👉 `{link}`\n\n"
+            if len(msg) + len(chunk) > 4000:
+                await update.message.reply_text(msg, parse_mode='Markdown', disable_web_page_preview=True)
+                msg = ""
+            msg += chunk
+            
+        if msg:
+            await update.message.reply_text(msg, parse_mode='Markdown', disable_web_page_preview=True)
+            
+    finally: conn.close()
+
+# --- নতুন: অল শর্ট লিঙ্ক কমান্ড (URL Shortener List) ---
+async def all_short_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if update.effective_user.id != ADMIN_USER_ID: return
+    conn = get_db_connection()
+    if not conn: return
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT long_url, short_url FROM shortener_history ORDER BY created_at DESC")
+            res = cur.fetchall()
+        if not res:
+            await update.message.reply_text("❌ কোনো শর্ট করা লিঙ্ক পাওয়া যায়নি।")
+            return
+        
+        msg = "📂 **শর্ট করা লিঙ্কগুলোর তালিকা:**\n━━━━━━━━━━━━━━━━━━━━\n\n"
+        for long_url, short_url in res:
+            chunk = f"🔗 **Original:** {long_url}\n✂️ **Short:** `{short_url}`\n\n"
+            if len(msg) + len(chunk) > 4000:
+                await update.message.reply_text(msg, parse_mode='Markdown', disable_web_page_preview=True)
+                msg = ""
+            msg += chunk
+            
+        if msg:
+            await update.message.reply_text(msg, parse_mode='Markdown', disable_web_page_preview=True)
+            
     finally: conn.close()
 
 # --- চ্যানেল পোস্ট হ্যান্ডলার ---
 async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     post = update.channel_post
     if not post: return
-    
     text = post.caption or post.text or ""
     if not text and not post.reply_markup: return
-
     unique_urls = extract_urls(text, post)
     if not unique_urls: return
 
     auto_template_status = get_setting("auto_template_status", "on")
-    
     t_me_link = None
     other_link = None
-
     for url in unique_urls:
         url_lower = url.lower()
         if "t.me" in url_lower or "telegram.me" in url_lower:
-            if "+olfmnpzyweawytfl" in url_lower:
-                continue
+            if "+olfmnpzyweawytfl" in url_lower: continue
             t_me_link = url
         else:
-            if any(domain in url_lower for domain in ["da.gd", "is.gd", "tinyurl.com", "v.gd", "clck.ru"]):
-                continue
+            if any(domain in url_lower for domain in ["da.gd", "is.gd", "tinyurl.com", "v.gd", "clck.ru"]): continue
             other_link = url
 
     if auto_template_status == "on" and t_me_link and other_link:
         t_me_link = ensure_http(t_me_link)
         other_link = ensure_http(other_link)
-
         short = await asyncio.to_thread(shorten_url, other_link)
         if short:
             t0 = (
@@ -599,7 +633,6 @@ async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                 "👇 ভিডিও দেখার নিয়ম 👇\n"
                 "https://t.me/+oLmfNpzyweAwYTFl"
             )
-
             t1 = (
                 "💥💥💥🔥🔥🔥\n\n"
                 "🎬 ভিডিও লিংক:\n"
@@ -617,7 +650,6 @@ async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                 "👇 ভিডিও দেখার নিয়ম 👇\n"
                 "https://t.me/+oLmfNpzyweAwYTFl"
             )
-
             t2 = (
                 "🥶🥶🥶🥵🥵🥵\n\n"
                 "🎥 ভিডিও লিংক:\n"
@@ -635,7 +667,6 @@ async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                 "👇 নিয়ম দেখুন 👇\n"
                 "https://t.me/+oLmfNpzyweAwYTFl"
             )
-
             t3 = (
                 "🥰🥵🥵🤪🔥💥\n\n"
                 "🎬 ভিডিও লিংক:\n"
@@ -652,29 +683,21 @@ async def channel_post_handler(update: Update, context: ContextTypes.DEFAULT_TYP
                 "👇 ভিডিও দেখার নিয়ম 👇\n"
                 "https://t.me/+oLmfNpzyweAwYTFl"
             )
-
             templates = [t0, t1, t2, t3]
             new_text = random.choice(templates)
-
             try:
-                if post.caption:
-                    await context.bot.edit_message_caption(chat_id=post.chat_id, message_id=post.message_id, caption=new_text)
-                elif post.text:
-                    await context.bot.edit_message_text(chat_id=post.chat_id, message_id=post.message_id, text=new_text, disable_web_page_preview=True)
+                if post.caption: await context.bot.edit_message_caption(chat_id=post.chat_id, message_id=post.message_id, caption=new_text)
+                elif post.text: await context.bot.edit_message_text(chat_id=post.chat_id, message_id=post.message_id, text=new_text, disable_web_page_preview=True)
                 return
             except Exception as e:
                 logger.error(f"Error template edit: {e}")
                 pass
 
     status = get_setting("channel_btn_status", "on")
-    if status != "on":
-        return
-
+    if status != "on": return
     bot_info = await context.bot.get_me()
     found_url = None
-    raw_url = unique_urls[0]
-    raw_url = ensure_http(raw_url)
-    
+    raw_url = ensure_http(unique_urls[0])
     file_match = re.search(r'[?&]file=([^&\s]+)', raw_url)
     if file_match:
         card_id = file_match.group(1)
@@ -708,7 +731,6 @@ async def auto_template_off(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     if update.effective_user.id != ADMIN_USER_ID: return
     set_setting("auto_template_status", "off")
     await update.message.reply_text("❌ অটো টেমপ্লেট সিস্টেম অফ করা হয়েছে।")
-
 async def set_video_init(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID: return ConversationHandler.END
     await update.message.reply_text("📹 ভিডিও বা GIF পাঠান।")
@@ -720,7 +742,7 @@ async def save_start_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await update.message.reply_text("✅ আপডেট সম্পন্ন।")
     return ConversationHandler.END
 
-# --- লিঙ্ক জেনারেটর ---
+# --- কন্টেন্ট জেনারেটর (সুন্দর টেমপ্লেট সহ) ---
 async def handle_admin_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID or update.message.chat.type != "private": return ConversationHandler.END
     context.user_data['multi_files'] = []
@@ -734,6 +756,7 @@ async def add_to_media_list(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     elif msg.photo: f_id, f_type = msg.photo[-1].file_id, 'photo'
     elif msg.animation: f_id, f_type = msg.animation.file_id, 'animation'
     elif msg.text and not msg.text.startswith('/'): f_id, f_type = msg.text, 'text'
+    
     if f_id:
         context.user_data['multi_files'].append({'id': f_id, 'type': f_type})
         await msg.reply_text(f"📦 কন্টেন্ট `{len(context.user_data['multi_files'])}` যোগ হয়েছে।", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Done ✅", callback_data="done_media")]]))
@@ -743,10 +766,12 @@ async def media_done_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
     query = update.callback_query; await query.answer()
     await query.message.reply_text("✍️ শিরোনাম দিন।")
     return GET_TITLE
+
 async def get_title(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data['tmp_title'] = update.message.text.strip()
     await update.message.reply_text("🔑 ইউনিক কোড দিন।")
     return GET_CUSTOM_CODE
+
 async def get_custom_code(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     code = update.message.text.strip(); conn = get_db_connection()
     try:
@@ -754,14 +779,26 @@ async def get_custom_code(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             files = context.user_data.get('multi_files')
             cur.execute("INSERT INTO files (custom_code, title, file_type, file_id) VALUES (%s, %s, %s, %s)", (code, context.user_data['tmp_title'], "|".join([f['type'] for f in files]), "|".join([f['id'] for f in files])))
             conn.commit()
-            await update.message.reply_text(f"✅ লিঙ্ক: `https://t.me/{(await context.bot.get_me()).username}?start={code}`")
+            
+            link = f"https://t.me/{(await context.bot.get_me()).username}?start={code}"
+            template = (
+                "🎉 **কন্টেন্ট সফলভাবে সেভ হয়েছে!**\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                f"📌 **শিরোনাম:** {context.user_data['tmp_title']}\n"
+                f"🔑 **কোড:** `{code}`\n\n"
+                "🔗 **শেয়ার করার লিঙ্ক:**\n"
+                f"`{link}`\n\n"
+                "_💡 (এক ক্লিকে কপি করতে লিঙ্কের উপর ট্যাপ করুন)_"
+            )
+            await update.message.reply_text(template, parse_mode='Markdown', disable_web_page_preview=True)
+            
     finally: conn.close()
     return ConversationHandler.END
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.message.reply_text("❌ বাতিল।"); return ConversationHandler.END
 
-# --- Flask Server (Render Optimized) ---
+# --- Flask Server ---
 app = Flask('')
 @app.route('/')
 def home(): return "Bot is Online"
@@ -792,6 +829,7 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("statics", statics_command))
     application.add_handler(CommandHandler("alllink", all_links))
+    application.add_handler(CommandHandler("allshortlink", all_short_links))
     application.add_handler(CommandHandler("setbtn", lambda u, c: set_setting("channel_btn_name", " ".join(c.args)) or u.message.reply_text("✅ সেট হয়েছে।")))
     
     application.add_handler(CommandHandler("channelbtnon", channel_btn_on))
@@ -799,7 +837,14 @@ def main():
     application.add_handler(CommandHandler("autotemplateon", auto_template_on))
     application.add_handler(CommandHandler("autotemplateoff", auto_template_off))
     
-    # Add Start Button Conversation (Updated with Mandatory check)
+    # URL Shortener Conversation
+    application.add_handler(ConversationHandler(
+        entry_points=[CommandHandler("shorturl", shorturl_start)],
+        states={GET_URL_TO_SHORTEN: [MessageHandler(filters.TEXT & ~filters.COMMAND, process_short_url)]},
+        fallbacks=[CommandHandler("cancel", cancel)]
+    ))
+    
+    # Add Start Button
     application.add_handler(ConversationHandler(
         entry_points=[CommandHandler("addstartbtn", add_btn_start)], 
         states={
@@ -813,7 +858,7 @@ def main():
         fallbacks=[CommandHandler("cancel", cancel)]
     ))
     
-    # Edit Start Button Conversation (Updated with Mandatory check)
+    # Edit Start Button
     application.add_handler(ConversationHandler(
         entry_points=[CommandHandler("editstartbtns", edit_start_btn_init)], 
         states={
@@ -832,11 +877,18 @@ def main():
     application.add_handler(ConversationHandler(entry_points=[CommandHandler("setstartvideo", set_video_init)], states={SET_START_VIDEO: [MessageHandler(filters.VIDEO | filters.ANIMATION, save_start_video)]}, fallbacks=[CommandHandler("cancel", cancel)]))
     application.add_handler(ConversationHandler(entry_points=[CommandHandler("broadcast", broadcast_command)], states={GET_BROADCAST_MSG: [MessageHandler(filters.ALL & ~filters.COMMAND, send_broadcast)]}, fallbacks=[CommandHandler("cancel", cancel)]))
     
-    application.add_handler(ConversationHandler(entry_points=[MessageHandler((filters.VIDEO | filters.Document.ALL | filters.AUDIO | filters.PHOTO | filters.TEXT | filters.ANIMATION) & ~filters.COMMAND & filters.ChatType.PRIVATE, handle_admin_input)], states={GET_MEDIA: [MessageHandler((filters.VIDEO | filters.Document.ALL | filters.AUDIO | filters.PHOTO | filters.TEXT | filters.ANIMATION) & ~filters.COMMAND, add_to_media_list), CallbackQueryHandler(media_done_callback, pattern="^done_media$")], GET_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_title)], GET_CUSTOM_CODE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_custom_code)]}, fallbacks=[CommandHandler("cancel", cancel)]))
+    # Content Generator for Admin
+    application.add_handler(ConversationHandler(
+        entry_points=[MessageHandler((filters.VIDEO | filters.Document.ALL | filters.AUDIO | filters.PHOTO | filters.TEXT | filters.ANIMATION) & ~filters.COMMAND & filters.ChatType.PRIVATE, handle_admin_input)], 
+        states={
+            GET_MEDIA: [MessageHandler((filters.VIDEO | filters.Document.ALL | filters.AUDIO | filters.PHOTO | filters.TEXT | filters.ANIMATION) & ~filters.COMMAND, add_to_media_list), CallbackQueryHandler(media_done_callback, pattern="^done_media$")], 
+            GET_TITLE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_title)], 
+            GET_CUSTOM_CODE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_custom_code)]
+        }, 
+        fallbacks=[CommandHandler("cancel", cancel)]
+    ))
     
-    application.add_handler(MessageHandler(filters.TEXT & filters.ChatType.PRIVATE & ~filters.COMMAND, inbox_link_shortener))
     application.add_handler(MessageHandler(filters.ChatType.CHANNEL, channel_post_handler))
-    application.add_handler(CallbackQueryHandler(lambda u, c: (u.callback_query.answer() or u.callback_query.message.reply_text(f"🔗 লিঙ্ক: `https://t.me/{c.bot.username}?start={u.callback_query.data}`", parse_mode='Markdown')), pattern="^[0-9a-zA-Z_-]+$"))
     
     application.run_polling()
 
