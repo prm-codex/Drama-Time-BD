@@ -35,7 +35,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_USER_ID = int(os.getenv("ADMIN_USER_ID", 0))
 
 URL_PATTERN = r'https?://[^\s]+'
-DB_FILE = 'user_history.json'
 
 def get_db_connection():
     """ডেটাবেস কানেকশন স্থাপন করে"""
@@ -61,34 +60,24 @@ def get_db_connection():
     SET_START_VIDEO
 ) = range(15)
 
-# --- লিঙ্ক শর্টনার হিস্ট্রি ডাটাবেস ফাংশন ---
-def load_db():
-    if os.path.exists(DB_FILE):
-        try:
-            with open(DB_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except:
-            return {}
-    return {}
-
+# --- লিঙ্ক শর্টনার হিস্ট্রি ডাটাবেস সেভ ফাংশন ---
 def save_to_db(user_id, long_url, short_url):
-    db = load_db()
-    uid = str(user_id)
-    if uid not in db:
-        db[uid] = []
-    
-    entry = {
-        'long': long_url,
-        'short': short_url,
-        'time': datetime.now().isoformat()
-    }
-    db[uid].insert(0, entry)
-    
-    seven_days_ago = datetime.now() - timedelta(days=7)
-    db[uid] = [item for item in db[uid] if datetime.fromisoformat(item['time']) > seven_days_ago]
-    
-    with open(DB_FILE, 'w', encoding='utf-8') as f:
-        json.dump(db, f, indent=4)
+    conn = get_db_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                # নতুন শর্ট করা লিঙ্ক ডাটাবেজে সেভ করা
+                cur.execute(
+                    "INSERT INTO shortener_history (user_id, long_url, short_url) VALUES (%s, %s, %s)",
+                    (user_id, long_url, short_url)
+                )
+                # ৭ দিনের চেয়ে বেশি পুরনো রেকর্ড ডিলিট করা (স্টোরেজ বাঁচানোর জন্য)
+                cur.execute("DELETE FROM shortener_history WHERE created_at < NOW() - INTERVAL '7 days'")
+                conn.commit()
+        except Exception as e:
+            logger.error(f"History Save Error: {e}")
+        finally:
+            conn.close()
 
 # --- অটো প্রোটোকল সংযোজন ---
 def ensure_http(url):
@@ -198,6 +187,8 @@ def init_db():
                 cur.execute("CREATE TABLE IF NOT EXISTS app_hits (user_id BIGINT, hit_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
                 cur.execute("CREATE TABLE IF NOT EXISTS files (custom_code TEXT PRIMARY KEY, title TEXT, file_type TEXT, file_id TEXT)")
                 cur.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
+                cur.execute("""CREATE TABLE IF NOT EXISTS shortener_history (
+                    id SERIAL PRIMARY KEY, user_id BIGINT, long_url TEXT, short_url TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
                 conn.commit()
         except Exception as e: logger.error(f"DB Init Error: {e}")
         finally: conn.close()
@@ -756,7 +747,6 @@ def webapp_open(user_id):
     return {"status": "success"}
 
 def run_flask(): 
-    # Render নিজে থেকে PORT দিলে সেটা ব্যবহার করবে, না দিলে ডিফল্ট 8080 ব্যবহার করবে
     port = int(os.environ.get("PORT", 8080))
     app.run(host='0.0.0.0', port=port)
 
