@@ -158,7 +158,6 @@ def set_setting(key, value):
 
 async def post_init(application: Application):
     init_db()
-    # সবার জন্য ডিফল্ট কমান্ড
     await application.bot.set_my_commands([BotCommand("start", "বট শুরু করুন")], scope=BotCommandScopeDefault())
     
     if ADMIN_USER_ID:
@@ -210,7 +209,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     welcome_text = get_setting("welcome_text", default_welcome)
 
     if context.args:
+        original_code = context.args[0]
         file_code = context.args[0]
+        
+        # প্রোটেক্ট কন্টেন্ট চেক (share_ প্রিফিক্স থাকলে প্রোটেক্ট ফলস হবে)
+        protect_flag = True
+        if file_code.startswith("share_"):
+            protect_flag = False
+            file_code = file_code[6:] # 'share_' অংশটুকু বাদ দেওয়া হলো
         
         # --- ফোর্স সাবস্ক্রাইব চেক ---
         must_join_channels = []
@@ -228,7 +234,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             join_kb = []
             for ch in must_join_channels:
                 join_kb.append([InlineKeyboardButton(text=f"🔴 Join: {ch['name']}", url=ch['url'])])
-            join_kb.append([InlineKeyboardButton(text="✅ জয়েন করেছি (Try Again)", url=f"https://t.me/{(await context.bot.get_me()).username}?start={file_code}")])
+            join_kb.append([InlineKeyboardButton(text="✅ জয়েন করেছি (Try Again)", url=f"https://t.me/{(await context.bot.get_me()).username}?start={original_code}")])
             
             await update.message.reply_text(
                 "⚠️ **আপনাকে মুভিটি দেখতে হলে অবশ্যই নিচের চ্যানেলগুলোতে জয়েন করতে হবে!**\n\n"
@@ -249,12 +255,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await context.bot.send_message(chat_id=user.id, text=f"🍿 **{title}**", parse_mode='Markdown')
                 for fid, ftype in zip(f_ids.split('|'), f_types.split('|')):
                     try:
-                        if ftype == 'text': await context.bot.send_message(chat_id=user.id, text=fid, protect_content=True)
-                        elif ftype == 'video': await context.bot.send_video(chat_id=user.id, video=fid, protect_content=True)
-                        elif ftype == 'photo': await context.bot.send_photo(chat_id=user.id, photo=fid, protect_content=True)
-                        elif ftype == 'audio': await context.bot.send_audio(chat_id=user.id, audio=fid, protect_content=True)
-                        elif ftype == 'document': await context.bot.send_document(chat_id=user.id, document=fid, protect_content=True)
-                        elif ftype == 'animation': await context.bot.send_animation(chat_id=user.id, animation=fid, protect_content=True)
+                        if ftype == 'text': await context.bot.send_message(chat_id=user.id, text=fid, protect_content=protect_flag)
+                        elif ftype == 'video': await context.bot.send_video(chat_id=user.id, video=fid, protect_content=protect_flag)
+                        elif ftype == 'photo': await context.bot.send_photo(chat_id=user.id, photo=fid, protect_content=protect_flag)
+                        elif ftype == 'audio': await context.bot.send_audio(chat_id=user.id, audio=fid, protect_content=protect_flag)
+                        elif ftype == 'document': await context.bot.send_document(chat_id=user.id, document=fid, protect_content=protect_flag)
+                        elif ftype == 'animation': await context.bot.send_animation(chat_id=user.id, animation=fid, protect_content=protect_flag)
                         await asyncio.sleep(0.3)
                     except: continue
                 return
@@ -534,7 +540,7 @@ async def send_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     finally: conn.close()
     return ConversationHandler.END
 
-# --- অল কনটেন্ট লিঙ্ক কমান্ড (Title Copy System) ---
+# --- অল কনটেন্ট লিঙ্ক কমান্ড (Title Copy System with Protected/Open Option) ---
 async def all_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != ADMIN_USER_ID: return
     conn = get_db_connection()
@@ -550,8 +556,11 @@ async def all_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         bot_info = await context.bot.get_me()
         msg = "📂 **সব কন্টেন্ট লিঙ্কের তালিকা:**\n━━━━━━━━━━━━━━━━━━━━\n\n"
         for code, title in res:
-            link = f"https://t.me/{bot_info.username}?start={code}"
-            chunk = f"🎬 **{title or 'No Title'}**\n👉 `{link}`\n\n"
+            link_p = f"https://t.me/{bot_info.username}?start={code}"
+            link_u = f"https://t.me/{bot_info.username}?start=share_{code}"
+            
+            chunk = f"🎬 **{title or 'No Title'}**\n🔒 প্রোটেক্টেড: `{link_p}`\n🔓 ওপেন: `{link_u}`\n\n"
+            
             if len(msg) + len(chunk) > 4000:
                 await update.message.reply_text(msg, parse_mode='Markdown', disable_web_page_preview=True)
                 msg = ""
@@ -562,7 +571,7 @@ async def all_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             
     finally: conn.close()
 
-# --- নতুন: অল শর্ট লিঙ্ক কমান্ড (URL Shortener List) ---
+# --- 올 শর্ট লিঙ্ক কমান্ড (URL Shortener List) ---
 async def all_short_links(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user.id != ADMIN_USER_ID: return
     conn = get_db_connection()
@@ -742,7 +751,7 @@ async def save_start_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     await update.message.reply_text("✅ আপডেট সম্পন্ন।")
     return ConversationHandler.END
 
-# --- কন্টেন্ট জেনারেটর (সুন্দর টেমপ্লেট সহ) ---
+# --- কন্টেন্ট জেনারেটর (Two Options Template) ---
 async def handle_admin_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.effective_user.id != ADMIN_USER_ID or update.message.chat.type != "private": return ConversationHandler.END
     context.user_data['multi_files'] = []
@@ -781,13 +790,17 @@ async def get_custom_code(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             conn.commit()
             
             link = f"https://t.me/{(await context.bot.get_me()).username}?start={code}"
+            link_unp = f"https://t.me/{(await context.bot.get_me()).username}?start=share_{code}"
+            
             template = (
                 "🎉 **কন্টেন্ট সফলভাবে সেভ হয়েছে!**\n"
                 "━━━━━━━━━━━━━━━━━━━━\n"
                 f"📌 **শিরোনাম:** {context.user_data['tmp_title']}\n"
                 f"🔑 **কোড:** `{code}`\n\n"
-                "🔗 **শেয়ার করার লিঙ্ক:**\n"
+                "🔒 **প্রোটেক্টেড লিঙ্ক (ডাউনলোড/ফরোয়ার্ড অফ):**\n"
                 f"`{link}`\n\n"
+                "🔓 **ওপেন লিঙ্ক (ডাউনলোড/ফরোয়ার্ড অন):**\n"
+                f"`{link_unp}`\n\n"
                 "_💡 (এক ক্লিকে কপি করতে লিঙ্কের উপর ট্যাপ করুন)_"
             )
             await update.message.reply_text(template, parse_mode='Markdown', disable_web_page_preview=True)
